@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import IOKit.ps
+import Combine
 
 final class Model: ObservableObject {
     @Published var open = false
@@ -9,9 +10,11 @@ final class Model: ObservableObject {
     let music = Music()
     let countdown = Countdown()
     let shelf = Shelf()
+    let claude = ClaudeStatus()
+    let ask = Ask()
 
     func update() {
-        let next = hovering || dropping
+        let next = hovering || dropping || ask.typing || ask.busy || ask.voice.listening
         if next != open {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { open = next }
             if next { music.refresh() }
@@ -23,7 +26,7 @@ final class Settings: ObservableObject {
     static let defaults: [String: Any] = [
         "closedWidth": 200.0, "closedHeight": 32.0, "openWidth": 380.0, "openHeight": 110.0,
         "radius": 22.0, "background": "#000000", "foreground": "#FFFFFF",
-        "dim": 0.45, "theme": "none", "animated": true, "pattern": "none", "patternColor": "#FF5FA2", "patternOpacity": 0.5, "patternSize": 16.0,
+        "enabled": true, "claude": true, "speak": true, "waitSound": true, "doneSound": false, "dim": 0.45, "theme": "none", "animated": true, "pattern": "none", "patternColor": "#FF5FA2", "patternOpacity": 0.5, "patternSize": 16.0,
         "music": true, "timer": true, "showShelf": true,
         "clock": true, "seconds": true, "date": true, "battery": true, "note": ""
     ]
@@ -65,8 +68,11 @@ final class Settings: ObservableObject {
               let right = screen.auxiliaryTopRightArea else { return 0 }
         return Double(screen.frame.width - left.width - right.width)
     }
+    // yanıt ve durum satırı açık çentiği uzatır
+    var claudeExtra: Double = 0
+    var claudeHeight: Double { store.bool(forKey: "claude") ? 36 + claudeExtra : 0 }
     var openHeight: Double {
-        cameraHeight + store.double(forKey: "openHeight") + (store.bool(forKey: "music") ? 36 : 0)
+        claudeHeight + cameraHeight + store.double(forKey: "openHeight") + (store.bool(forKey: "music") ? 36 : 0)
             + (store.bool(forKey: "timer") ? 36 : 0) + (store.bool(forKey: "showShelf") ? 56 : 0)
     }
     func reset() {
@@ -135,6 +141,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Toggle("Çentik açık", isOn: settings.flag("enabled")).toggleStyle(.switch)
             if settings.cameraHeight == 0 {
                 Section("Kapalı boyut") {
                     slider("Genişlik", "closedWidth", 100...400)
@@ -165,9 +172,15 @@ struct SettingsView: View {
             }
             Section("Araçlar") {
                 Toggle("Müzik kontrolü", isOn: settings.flag("music"))
+                Toggle("Claude", isOn: settings.flag("claude"))
                 Toggle("Zamanlayıcı", isOn: settings.flag("timer"))
                 Toggle("Dosya rafı", isOn: settings.flag("showShelf"))
                 Toggle("Mac açılınca başlat", isOn: Binding(get: { Login.enabled }, set: { Login.enabled = $0; settings.changed() }))
+            }
+            Section("Sesler") {
+                Toggle("Claude onay beklerken ses", isOn: settings.flag("waitSound"))
+                Toggle("Claude işi bitirince ses", isOn: settings.flag("doneSound"))
+                Toggle("Sesle sorunca cevabı sesli oku", isOn: settings.flag("speak"))
             }
             Section("Desen") {
                 Picker("Tür", selection: settings.text("pattern")) {
@@ -196,15 +209,38 @@ struct SettingsView: View {
     }
 }
 
-func battery() -> String {
+func battery() -> (level: Int, charging: Bool)? {
     let blob = IOPSCopyPowerSourcesInfo().takeRetainedValue()
     for s in IOPSCopyPowerSourcesList(blob).takeRetainedValue() as [CFTypeRef] {
         if let d = IOPSGetPowerSourceDescription(blob, s)?.takeUnretainedValue() as? [String: Any],
            let level = d[kIOPSCurrentCapacityKey] as? Int {
-            return "%\(level)"
+            return (level, d[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue)
         }
     }
-    return "—"
+    return nil
+}
+
+// Doluluk gerçek yüzdeyle orantılı; %20 ve altı kırmızı, şarjdayken yeşil
+struct BatteryView: View {
+    var body: some View {
+        if let power = battery() {
+            HStack(spacing: 6) {
+                if power.charging { Image(systemName: "bolt.fill") }
+                HStack(spacing: 1) {
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 3.5).strokeBorder(lineWidth: 1).opacity(0.7)
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(power.charging ? Color.green : power.level <= 20 ? Color.red : Color.white)
+                            .frame(width: max(2, 19 * CGFloat(power.level) / 100), height: 8)
+                            .padding(.leading, 2)
+                    }
+                    .frame(width: 23, height: 12)
+                    Capsule().frame(width: 2, height: 4).opacity(0.7)
+                }
+                Text("%\(power.level)")
+            }
+        }
+    }
 }
 
 // Üst köşeleri içe kıvrılan, alt köşeleri yuvarlak çentik şekli
@@ -235,6 +271,7 @@ struct NotchView: View {
     @ObservedObject var settings: Settings
     var openSettings: () -> Void
     @ObservedObject var countdown: Countdown
+    @ObservedObject var claude: ClaudeStatus
     let tick = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     func on(_ key: String) -> Bool { settings.flag(key).wrappedValue }
@@ -243,8 +280,9 @@ struct NotchView: View {
     var closedWidth: CGFloat {
         guard settings.cameraHeight > 0 else { return size("closedWidth") }
         // +16: üstteki içe kıvrılan köşeler (her yanda 8)
-        return settings.cameraWidth + (countdown.end != nil ? 140 : 16)
+        return settings.cameraWidth + (countdown.end != nil || badge != nil ? 140 : 16)
     }
+    var badge: ClaudeStatus.State? { on("claude") ? claude.state : nil }
     var closedHeight: CGFloat { settings.cameraHeight > 0 ? settings.cameraHeight : size("closedHeight") }
     var plain: Bool { !model.open && settings.cameraHeight > 0 }
 
@@ -289,13 +327,14 @@ struct NotchView: View {
                             }
                             Spacer()
                             if on("battery") {
-                                Label(battery(), systemImage: "battery.100")
+                                BatteryView()
                                     .font(.system(size: 14, weight: .medium))
                             }
                         }
                         if on("music") { MusicRow(music: model.music) }
                         if on("timer") { TimerRow(countdown: countdown, now: context.date) }
                         if on("showShelf") { ShelfRow(shelf: model.shelf) }
+                        if on("claude") { ClaudeRow(status: claude, ask: model.ask, voice: model.ask.voice) }
                         }
                         .frame(maxHeight: .infinity, alignment: .top)
                         .foregroundStyle(settings.color("foreground").wrappedValue)
@@ -305,7 +344,8 @@ struct NotchView: View {
                         .padding(.top, settings.cameraHeight + 8)
                     }
                     .transition(.opacity)
-                } else if countdown.end != nil {
+                } else {
+                    if countdown.end != nil {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Text(countdown.remaining(at: context.date))
                             .font(.system(size: 13, weight: .semibold).monospacedDigit())
@@ -313,6 +353,14 @@ struct NotchView: View {
                             .shadow(color: .black, radius: 3)
                             .frame(maxWidth: .infinity, alignment: settings.cameraHeight > 0 ? .trailing : .center)
                             .padding(.horizontal, 18)
+                    }
+                    }
+                    if let state = badge {
+                        Image(systemName: state.symbol)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(state.color)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 24)
                     }
                 }
             }
@@ -372,12 +420,18 @@ final class DropView: NSView {
     }
 }
 
+// Çerçevesiz panel, yazı yazılabilsin diye etkin pencere olabilmeli
+final class KeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var panel: NSPanel!
     let model = Model()
     let settings = Settings()
     var window: NSWindow?
     var item: NSStatusItem!
+    var statusWatch: AnyCancellable?
 
     @objc func openSettings() {
         if window == nil {
@@ -399,7 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 140),
+        panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 140),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
@@ -407,18 +461,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
-        let host = ClickThroughView(rootView: NotchView(model: model, settings: settings, openSettings: { [weak self] in self?.openSettings() }, countdown: model.countdown))
+        let host = ClickThroughView(rootView: NotchView(model: model, settings: settings, openSettings: { [weak self] in self?.openSettings() }, countdown: model.countdown, claude: model.claude))
         host.frame = NSRect(x: 0, y: 0, width: 420, height: 140)
         panel.contentView = DropView(model: model, content: host) { [settings] in settings.flag("showShelf").wrappedValue }
         settings.onChange = { [weak self] in self?.place() }
+        let ask = model.ask
+        ask.onChange = { [weak self] in
+            guard let self else { return }
+            self.settings.claudeExtra = (ask.answer.isEmpty ? 0 : 96) + (self.model.claude.state == nil ? 0 : 22)
+            self.settings.changed()
+        }
+        ask.onIdle = { [weak self] in self?.model.update() }
+        statusWatch = model.claude.$state.receive(on: DispatchQueue.main).sink { _ in ask.onChange() }
+        // başka yere tıklayınca yazma modu biter
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+            ask.typing = false
+            self?.model.update()
+        }
         place()
-        panel.orderFrontRegardless()
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "rectangle.topthird.inset.filled", accessibilityDescription: "Uppersist")
         let menu = NSMenu()
         menu.addItem(withTitle: "Ayarlar…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Çık", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let toggle = menu.insertItem(withTitle: "Çentiği göster", action: #selector(toggleNotch), keyEquivalent: "", at: 0)
+        toggle.target = self
+        toggle.tag = 1
+        toggle.state = settings.flag("enabled").wrappedValue ? .on : .off
         item.menu = menu
         if CommandLine.arguments.contains("--enable-login") {
             Login.enabled = true
@@ -429,7 +499,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                object: nil, queue: .main) { [weak self] _ in self?.place() }
     }
 
+    @objc func toggleNotch() {
+        let flag = settings.flag("enabled")
+        flag.wrappedValue.toggle()
+    }
+
     func place() {
+        let enabled = settings.flag("enabled").wrappedValue
+        item?.menu?.item(withTag: 1)?.state = enabled ? .on : .off
+        if enabled { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
         guard let f = NSScreen.screens.first?.frame else { return }
         let w = max(settings.number("openWidth").wrappedValue, settings.number("closedWidth").wrappedValue) + 40
         let h = settings.openHeight + 30
