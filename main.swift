@@ -286,6 +286,14 @@ struct NotchView: View {
     var closedHeight: CGFloat { settings.cameraHeight > 0 ? settings.cameraHeight : size("closedHeight") }
     var plain: Bool { !model.open && settings.cameraHeight > 0 }
 
+    func turnOff() {
+        model.hovering = false
+        model.ask.typing = false
+        model.ask.voice.hush()
+        model.update()
+        settings.flag("enabled").wrappedValue = false
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
@@ -326,6 +334,22 @@ struct NotchView: View {
                                 }
                             }
                             Spacer()
+                            Button { openSettings() } label: {
+                                Image(systemName: "gearshape.fill").font(.system(size: 13, weight: .bold))
+                                    .padding(6)
+                                    .background(.black.opacity(0.55), in: Circle())
+                                    .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Ayarlar")
+                            Button { turnOff() } label: {
+                                Image(systemName: "power").font(.system(size: 13, weight: .bold))
+                                    .padding(6)
+                                    .background(.black.opacity(0.55), in: Circle())
+                                    .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Çentiği kapat (menü çubuğundan geri açılır)")
                             if on("battery") {
                                 BatteryView()
                                     .font(.system(size: 14, weight: .medium))
@@ -370,6 +394,7 @@ struct NotchView: View {
             .onReceive(tick) { _ in if model.open && on("music") { model.music.refresh() } }
             .contextMenu {
                 Button("Ayarlar…") { openSettings() }
+                Button("Çentiği kapat") { turnOff() }
                 Button("Uppersist'ten çık") { NSApp.terminate(nil) }
             }
             Spacer(minLength: 0)

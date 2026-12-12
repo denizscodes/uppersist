@@ -11,7 +11,7 @@ macOS için özelleştirilebilir çentik uygulaması. Fareyi çentiğin üzerine
 - Dosya rafı (sürükle bırak)
 - Hareketli temalar, desenler, renkler, arka plan fotoğrafı
 - Claude Code durumu, yazarak veya sesle Claude'a soru sorma
-- Menü çubuğundan aç/kapat, açılışta otomatik başlatma
+- Çentiğin üstündeki düğmeyle kapatma, menü çubuğundan geri açma, açılışta otomatik başlatma
 
 ## Claude (isteğe bağlı)
 Soru kutusu için [Claude Code](https://claude.com/claude-code) kurulu ve giriş yapılmış olmalı. Herkes kendi hesabını kullanır; uygulamada API anahtarı yoktur.
@@ -59,3 +59,6 @@ Kalıcı kullanım için `Uppersist.app` dosyasını ev klasöründeki `Applicat
 
 ## Not
 Çalan müzik bilgisi Apple'ın özel MediaRemote arayüzünden `osascript` ile okunur; bir macOS güncellemesiyle çalışmayı bırakabilir.
+
+## Lisans
+[MIT](LICENSE)
