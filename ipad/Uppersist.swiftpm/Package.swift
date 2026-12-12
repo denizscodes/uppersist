@@ -15,7 +15,7 @@ let package = Package(
             appIcon: .placeholder(icon: .star),
             accentColor: .presetColor(.pink),
             supportedDeviceFamilies: [.pad, .phone],
-            supportedInterfaceOrientations: [.portrait, .landscapeRight, .landscapeLeft]
+            supportedInterfaceOrientations: [.portrait, .landscapeRight, .landscapeLeft, .portraitUpsideDown(.when(deviceFamilies: [.pad]))]
         )
     ],
     targets: [.executableTarget(name: "AppModule", path: ".")]

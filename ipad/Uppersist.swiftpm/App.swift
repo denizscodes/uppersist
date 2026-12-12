@@ -16,6 +16,9 @@ final class Store: ObservableObject {
     @Published var enabled = UserDefaults.standard.object(forKey: "enabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(enabled, forKey: "enabled") }
     }
+    @Published var glass = UserDefaults.standard.bool(forKey: "glass") {
+        didSet { UserDefaults.standard.set(glass, forKey: "glass") }
+    }
     @Published var end: Date?
 
     func start(_ minutes: Int) { end = Date().addingTimeInterval(Double(minutes * 60)) }
@@ -44,8 +47,16 @@ struct NotchView: View {
                 Color.black
                 if store.open {
                     ThemeView(id: store.theme, animated: true)
-                    Color.black.opacity(0.4)
-                    panel(context.date)
+                    if store.glass {
+                        panel(context.date)
+                            .padding(.vertical, 10)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+                            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.4), lineWidth: 1))
+                            .padding(8)
+                    } else {
+                        Color.black.opacity(0.4)
+                        panel(context.date)
+                    }
                 } else {
                     Text(store.remaining(at: context.date) ?? "")
                         .font(.headline.monospacedDigit())
@@ -101,6 +112,7 @@ struct RootView: View {
                     Picker("Tema", selection: $store.theme) {
                         ForEach(themes, id: \.id) { Text($0.name).tag($0.id) }
                     }
+                    Toggle("Buzlu cam", isOn: $store.glass)
                     TextField("Kendi notun", text: $store.note)
                 }
                 Section { Text("Üstteki çentiğe dokununca açılır.") }

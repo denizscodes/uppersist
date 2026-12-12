@@ -5,6 +5,9 @@ import Combine
 
 final class Model: ObservableObject {
     @Published var open = false
+    // küçülme sürerken görünüm (cam, tema) korunur, siyaha hemen dönmez
+    @Published var closing = false
+    private var closingWork: DispatchWorkItem?
     var hovering = false
     var dropping = false
     let music = Music()
@@ -16,6 +19,15 @@ final class Model: ObservableObject {
     func update() {
         let next = hovering || dropping || ask.typing || ask.busy || ask.voice.listening
         if next != open {
+            closingWork?.cancel()
+            closing = !next
+            if !next {
+                let work = DispatchWorkItem { [weak self] in
+                    withAnimation(.easeOut(duration: 0.15)) { self?.closing = false }
+                }
+                closingWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+            }
             withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { open = next }
             if next { music.refresh() }
         }
@@ -26,7 +38,8 @@ final class Settings: ObservableObject {
     static let defaults: [String: Any] = [
         "closedWidth": 200.0, "closedHeight": 32.0, "openWidth": 380.0, "openHeight": 110.0,
         "radius": 22.0, "background": "#000000", "foreground": "#FFFFFF",
-        "enabled": true, "claude": true, "speak": true, "waitSound": true, "doneSound": false, "dim": 0.45, "theme": "none", "animated": true, "pattern": "none", "patternColor": "#FF5FA2", "patternOpacity": 0.5, "patternSize": 16.0,
+        "enabled": true, "glass": false, "glassOpacity": 1.0, "glassTint": "#7B2FF7", "glassTintAmount": 0.0,
+        "glassShine": 0.22, "glassEdge": 0.55, "claude": false, "speak": true, "waitSound": true, "doneSound": false, "dim": 0.45, "theme": "none", "animated": true, "pattern": "none", "patternColor": "#FF5FA2", "patternOpacity": 0.5, "patternSize": 16.0,
         "music": true, "timer": true, "showShelf": true,
         "clock": true, "seconds": true, "date": true, "battery": true, "note": ""
     ]
@@ -77,7 +90,7 @@ final class Settings: ObservableObject {
     }
     func reset() {
         objectWillChange.send()
-        for key in Settings.defaults.keys { store.removeObject(forKey: key) }
+        for key in Settings.defaults.keys where key != "claude" { store.removeObject(forKey: key) }
         onChange()
     }
 }
@@ -157,6 +170,16 @@ struct SettingsView: View {
                 ColorPicker("Arka plan", selection: settings.color("background"), supportsOpacity: false)
                 ColorPicker("Yazı", selection: settings.color("foreground"), supportsOpacity: false)
             }
+            Section("Cam görünümü") {
+                Toggle("Buzlu cam (tema, desen ve fotoğrafın yerine geçer)", isOn: settings.flag("glass"))
+                if settings.flag("glass").wrappedValue {
+                    Slider(value: settings.number("glassOpacity"), in: 0.2...1) { Text("Matlık") }
+                    ColorPicker("Cam rengi", selection: settings.color("glassTint"), supportsOpacity: false)
+                    Slider(value: settings.number("glassTintAmount"), in: 0...0.8) { Text("Renk yoğunluğu") }
+                    Slider(value: settings.number("glassShine"), in: 0...0.6) { Text("Parlama") }
+                    Slider(value: settings.number("glassEdge"), in: 0...1) { Text("Kenar çizgisi") }
+                }
+            }
             Section("Tema") {
                 Picker("Tema", selection: settings.text("theme")) {
                     ForEach(themes, id: \.id) { Text($0.name).tag($0.id) }
@@ -172,7 +195,7 @@ struct SettingsView: View {
             }
             Section("Araçlar") {
                 Toggle("Müzik kontrolü", isOn: settings.flag("music"))
-                Toggle("Claude", isOn: settings.flag("claude"))
+                Toggle("Claude (Claude Code gerekir)", isOn: settings.flag("claude"))
                 Toggle("Zamanlayıcı", isOn: settings.flag("timer"))
                 Toggle("Dosya rafı", isOn: settings.flag("showShelf"))
                 Toggle("Mac açılınca başlat", isOn: Binding(get: { Login.enabled }, set: { Login.enabled = $0; settings.changed() }))
@@ -284,7 +307,10 @@ struct NotchView: View {
     }
     var badge: ClaudeStatus.State? { on("claude") ? claude.state : nil }
     var closedHeight: CGFloat { settings.cameraHeight > 0 ? settings.cameraHeight : size("closedHeight") }
-    var plain: Bool { !model.open && settings.cameraHeight > 0 }
+    var plain: Bool {
+        !model.open && !model.closing && settings.cameraHeight > 0 && countdown.end == nil && badge == nil
+    }
+    var glassy: Bool { on("glass") && !plain }
 
     func turnOff() {
         model.hovering = false
@@ -297,21 +323,28 @@ struct NotchView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                NotchShape(radius: model.open ? size("radius") : 10).fill(plain ? Color.black : settings.color("background").wrappedValue)
-                if let image = Photo.image, !plain {
+                NotchShape(radius: model.open ? size("radius") : 10).fill(plain ? Color.black : glassy ? Color.clear : settings.color("background").wrappedValue)
+                if glassy {
+                    Glass(radius: model.open ? size("radius") : 10,
+                          opacity: settings.number("glassOpacity").wrappedValue,
+                          tint: settings.color("glassTint").wrappedValue.opacity(settings.number("glassTintAmount").wrappedValue),
+                          shine: settings.number("glassShine").wrappedValue,
+                          edge: settings.number("glassEdge").wrappedValue)
+                }
+                if let image = Photo.image, !plain, !glassy {
                     Color.clear
                         .overlay(Image(nsImage: image).resizable().scaledToFill())
                         .clipShape(NotchShape(radius: model.open ? size("radius") : 10))
                         .allowsHitTesting(false)
                 }
-                ThemeView(id: plain ? "none" : settings.text("theme").wrappedValue, animated: on("animated"))
+                ThemeView(id: plain || glassy ? "none" : settings.text("theme").wrappedValue, animated: on("animated"))
                     .clipShape(NotchShape(radius: model.open ? size("radius") : 10))
-                PatternView(kind: plain ? "none" : settings.text("pattern").wrappedValue,
+                PatternView(kind: plain || glassy ? "none" : settings.text("pattern").wrappedValue,
                             color: settings.color("patternColor").wrappedValue,
                             step: size("patternSize"))
                     .opacity(settings.number("patternOpacity").wrappedValue)
                     .clipShape(NotchShape(radius: model.open ? size("radius") : 10))
-                if model.open && (settings.text("theme").wrappedValue != "none"
+                if model.open && !glassy && (settings.text("theme").wrappedValue != "none"
                         || settings.text("pattern").wrappedValue != "none" || Photo.image != nil) {
                     NotchShape(radius: size("radius"))
                         .fill(Color.black.opacity(settings.number("dim").wrappedValue))
@@ -450,6 +483,61 @@ final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+// Buzlu cam: arkadaki pencereleri bulanıklaştırır, çentik şekline maskelenir
+final class GlassView: NSVisualEffectView {
+    var radius: CGFloat = 22 { didSet { needsLayout = true } }
+
+    override func layout() {
+        super.layout()
+        let shape = NotchShape(radius: radius)
+        maskImage = NSImage(size: bounds.size, flipped: true) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.addPath(shape.path(in: rect).cgPath)
+            context.fillPath()
+            return true
+        }
+    }
+}
+
+struct GlassBackground: NSViewRepresentable {
+    var radius: CGFloat
+    var opacity: Double
+    func makeNSView(context: Context) -> GlassView {
+        let view = GlassView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.appearance = NSAppearance(named: .vibrantDark)
+        return view
+    }
+    func updateNSView(_ view: GlassView, context: Context) {
+        view.radius = radius
+        view.alphaValue = opacity
+    }
+}
+
+// Cam hissi: bulanıklık + üstten vuran ışık + ince parlak kenar
+struct Glass: View {
+    var radius: CGFloat
+    var opacity: Double
+    var tint: Color
+    var shine: Double
+    var edge: Double
+    var body: some View {
+        ZStack {
+            GlassBackground(radius: radius, opacity: opacity)
+            NotchShape(radius: radius).fill(tint)
+            NotchShape(radius: radius)
+                .fill(LinearGradient(colors: [.white.opacity(shine), .white.opacity(shine * 0.15), .white.opacity(shine * 0.45)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            NotchShape(radius: radius)
+                .stroke(LinearGradient(colors: [.white.opacity(edge * 0.2), .white.opacity(edge)],
+                                       startPoint: .top, endPoint: .bottom), lineWidth: 1)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var panel: NSPanel!
     let model = Model()
@@ -520,8 +608,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSLog("login=\(Login.enabled)")
         }
         openSettings()
+        DispatchQueue.main.async { [weak self] in self?.askAboutClaude() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in self?.place() }
+    }
+
+    // yalnızca ilk açılışta sorulur; sonrası Ayarlar → Araçlar'dan
+    func askAboutClaude() {
+        guard !UserDefaults.standard.bool(forKey: "claudeAsked") else { return }
+        let alert = NSAlert()
+        alert.messageText = "Claude kullanıyor musun?"
+        alert.informativeText = "Evet dersen çentikte Claude Code durumu ve soru kutusu görünür. Claude Code kurulu ve giriş yapılmış olmalı.\n\nSonradan Ayarlar → Araçlar'dan değiştirebilirsin."
+        alert.addButton(withTitle: "Evet, göster")
+        alert.addButton(withTitle: "Hayır")
+        NSApp.activate(ignoringOtherApps: true)
+        let yes = alert.runModal() == .alertFirstButtonReturn
+        UserDefaults.standard.set(true, forKey: "claudeAsked")
+        settings.flag("claude").wrappedValue = yes
     }
 
     @objc func toggleNotch() {
