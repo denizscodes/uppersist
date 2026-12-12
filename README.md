@@ -19,7 +19,7 @@ Müzik · Zamanlayıcı · Dosya rafı · Claude · Temalar
 
 ## 🚀 Kurulum
 
-**1.** Terminal'i aç, bunu yapıştır (daha önce kurulduysa "already installed" der, sorun değil):
+**1.** Terminal'i aç, bunu yapıştır. Bu **Xcode değil**, Apple'ın çok daha küçük olan "Command Line Tools" paketi (zaten kuruluysa "already installed" der, sorun değil):
 
 ```bash
 xcode-select --install
@@ -31,7 +31,7 @@ xcode-select --install
 git clone https://github.com/denizscodes/uppersist.git && cd uppersist && ./build.sh && mkdir -p ~/Applications && cp -R Uppersist.app ~/Applications/ && open ~/Applications/Uppersist.app
 ```
 
-Bu kadar. Uppersist açıldı; fareyi çentiğe götür. Xcode gerekmez.
+Bu kadar, Uppersist açıldı.
 
 Fareyi çentiğe götür, açılsın. Çek, kapansın.
 
