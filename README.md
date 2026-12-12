@@ -17,6 +17,22 @@ Müzik · Zamanlayıcı · Dosya rafı · Claude · Temalar
 
 </div>
 
+## 🚀 Kurulum
+
+**1.** Terminal'i aç, bunu yapıştır (daha önce kurulduysa "already installed" der, sorun değil):
+
+```bash
+xcode-select --install
+```
+
+**2.** O kurulum bitince bunu yapıştır:
+
+```bash
+git clone https://github.com/denizscodes/uppersist.git && cd uppersist && ./build.sh && mkdir -p ~/Applications && cp -R Uppersist.app ~/Applications/ && open ~/Applications/Uppersist.app
+```
+
+Bu kadar. Uppersist açıldı; fareyi çentiğe götür. Xcode gerekmez.
+
 Fareyi çentiğe götür, açılsın. Çek, kapansın.
 
 ## ✨ Neler yapıyor?
@@ -43,24 +59,6 @@ Fareyi çentiğe götür, açılsın. Çek, kapansın.
 | <img src="docs/theme-snow.png" width="380"> | <img src="docs/theme-lights.png" width="380"> |
 
 <sub>Görseller uygulamanın kendisinden, örnek verilerle üretildi.</sub>
-
-## 🚀 Kurulum
-
-Xcode gerekmez, Command Line Tools yeterli.
-
-```bash
-xcode-select --install
-```
-
-```bash
-git clone https://github.com/denizscodes/uppersist.git
-```
-
-```bash
-cd uppersist && ./build.sh && open Uppersist.app
-```
-
-Kalıcı kullanım için `Uppersist.app` dosyasını ev klasöründeki `Applications` klasörüne taşı.
 
 ## 🤖 Claude (isteğe bağlı)
 
