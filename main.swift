@@ -156,7 +156,7 @@ struct SettingsView: View {
         Form {
             Toggle("Çentik açık", isOn: settings.flag("enabled")).toggleStyle(.switch)
             if settings.cameraHeight == 0 {
-                Section("Kapalı boyut") {
+                Section("Açılma alanı (çentiksiz ekranda görünmez)") {
                     slider("Genişlik", "closedWidth", 100...400)
                     slider("Yükseklik", "closedHeight", 20...50)
                 }
@@ -289,6 +289,28 @@ struct NotchShape: Shape {
     }
 }
 
+func closedNotchSize(_ model: Model, _ settings: Settings) -> CGSize {
+    guard settings.cameraHeight > 0 else {
+        return CGSize(width: settings.number("closedWidth").wrappedValue, height: settings.number("closedHeight").wrappedValue)
+    }
+    let badge = settings.flag("claude").wrappedValue && model.claude.state != nil
+    // +16: üstteki içe kıvrılan köşeler (her yanda 8)
+    let width = settings.cameraWidth + (model.countdown.end != nil || badge ? 140 : 16)
+    return CGSize(width: width, height: settings.cameraHeight)
+}
+
+// Farenin "çentiğin üstünde" sayıldığı alan: ekranda görünen çentiğin tam sınırları
+func notchArea(_ model: Model, _ settings: Settings) -> CGRect {
+    guard let screen = NSScreen.screens.first?.frame else { return .zero }
+    var size = closedNotchSize(model, settings)
+    size.width -= 16
+    if model.open {
+        size = CGSize(width: settings.number("openWidth").wrappedValue - 16, height: settings.openHeight)
+    }
+    // +1: fare ekranın en üst kenarındayken de içeride sayılsın
+    return CGRect(x: screen.midX - size.width / 2, y: screen.maxY - size.height, width: size.width, height: size.height + 1)
+}
+
 struct NotchView: View {
     @ObservedObject var model: Model
     @ObservedObject var settings: Settings
@@ -300,15 +322,15 @@ struct NotchView: View {
     func on(_ key: String) -> Bool { settings.flag(key).wrappedValue }
     func size(_ key: String) -> CGFloat { settings.number(key).wrappedValue }
 
-    var closedWidth: CGFloat {
-        guard settings.cameraHeight > 0 else { return size("closedWidth") }
-        // +16: üstteki içe kıvrılan köşeler (her yanda 8)
-        return settings.cameraWidth + (countdown.end != nil || badge != nil ? 140 : 16)
-    }
+    var closedWidth: CGFloat { closedNotchSize(model, settings).width }
     var badge: ClaudeStatus.State? { on("claude") ? claude.state : nil }
-    var closedHeight: CGFloat { settings.cameraHeight > 0 ? settings.cameraHeight : size("closedHeight") }
+    var closedHeight: CGFloat { closedNotchSize(model, settings).height }
     var plain: Bool {
         !model.open && !model.closing && settings.cameraHeight > 0 && countdown.end == nil && badge == nil
+    }
+    // kamera çentiği olmayan ekranda kapalıyken hiçbir şey çizilmez (sayaç ya da Claude simgesi yoksa)
+    var invisible: Bool {
+        settings.cameraHeight == 0 && !model.open && !model.closing && countdown.end == nil && badge == nil
     }
     var glassy: Bool { on("glass") && !plain }
 
@@ -423,8 +445,8 @@ struct NotchView: View {
             }
             .frame(width: model.open ? size("openWidth") : closedWidth, height: model.open ? settings.openHeight : closedHeight)
             .contentShape(Rectangle())
-            .onHover { model.hovering = $0; model.update() }
             .onReceive(tick) { _ in if model.open && on("music") { model.music.refresh() } }
+            .opacity(invisible ? 0 : 1)
             .contextMenu {
                 Button("Ayarlar…") { openSettings() }
                 Button("Çentiği kapat") { turnOff() }
@@ -445,10 +467,12 @@ final class ClickThroughView<V: View>: NSHostingView<V> {
 final class DropView: NSView {
     private let model: Model
     private let enabled: () -> Bool
+    private let inside: () -> Bool
 
-    init(model: Model, content: NSView, enabled: @escaping () -> Bool) {
+    init(model: Model, content: NSView, enabled: @escaping () -> Bool, inside: @escaping () -> Bool) {
         self.model = model
         self.enabled = enabled
+        self.inside = inside
         super.init(frame: content.frame)
         content.frame = bounds
         content.autoresizingMask = [.width, .height]
@@ -461,12 +485,13 @@ final class DropView: NSView {
         model.dropping = on
         model.update()
     }
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard enabled() else { return [] }
-        target(true)
+    private func track() -> NSDragOperation {
+        guard enabled(), model.open || inside() else { return [] }
+        if !model.dropping { target(true) }
         return .copy
     }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { enabled() ? .copy : [] }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { track() }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { track() }
     override func draggingExited(_ sender: NSDraggingInfo?) { target(false) }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
@@ -544,6 +569,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let settings = Settings()
     var window: NSWindow?
     var item: NSStatusItem!
+    private var enteredAt: Date?
+
+    // saniyede 20 kez farenin yerine bakılır; kısa bir bekleme, üstünden geçip giderken açılmayı önler
+    func watchMouse() {
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let inside = self.settings.flag("enabled").wrappedValue
+                && notchArea(self.model, self.settings).contains(NSEvent.mouseLocation)
+            if !inside {
+                self.enteredAt = nil
+            } else if self.enteredAt == nil {
+                self.enteredAt = Date()
+            }
+            let hovering = inside && (self.model.open || Date().timeIntervalSince(self.enteredAt ?? Date()) >= 0.12)
+            if hovering != self.model.hovering {
+                self.model.hovering = hovering
+                self.model.update()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
     var statusWatch: AnyCancellable?
 
     @objc func openSettings() {
@@ -577,6 +623,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let host = ClickThroughView(rootView: NotchView(model: model, settings: settings, openSettings: { [weak self] in self?.openSettings() }, countdown: model.countdown, claude: model.claude))
         host.frame = NSRect(x: 0, y: 0, width: 420, height: 140)
         panel.contentView = DropView(model: model, content: host) { [settings] in settings.flag("showShelf").wrappedValue }
+            inside: { [model, settings] in notchArea(model, settings).contains(NSEvent.mouseLocation) }
         settings.onChange = { [weak self] in self?.place() }
         let ask = model.ask
         ask.onChange = { [weak self] in
@@ -607,6 +654,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Login.enabled = true
             NSLog("login=\(Login.enabled)")
         }
+        watchMouse()
         openSettings()
         DispatchQueue.main.async { [weak self] in self?.askAboutClaude() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,

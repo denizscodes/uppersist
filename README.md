@@ -35,6 +35,18 @@ Bu kadar, Uppersist açıldı.
 
 Fareyi çentiğe götür, açılsın. Çek, kapansın.
 
+## 🔄 Güncelleme
+
+İndirdiğin klasörde tek komut (klasörü başka yere koyduysa yolunu değiştir):
+
+```bash
+cd ~/uppersist && git pull && ./update.sh
+```
+
+Ayarların ve raftaki dosyaların korunur. macOS mikrofon gibi izinleri yeniden sorabilir.
+
+Çentiksiz bir ekranda kapalıyken hiçbir şey görünmez; fareyi ekranın üst ortasına götürünce açılır.
+
 ## ✨ Neler yapıyor?
 
 | | |
